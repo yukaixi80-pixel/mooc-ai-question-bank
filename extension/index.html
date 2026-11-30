@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MOOC AI Question Bank</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#scan"><span class="brand-icon" aria-hidden="true">▤</span><span>MOOC <strong>题库</strong></span></a>
+    <nav aria-label="工作区" id="nav"></nav>
+    <button id="desktop" class="secondary" hidden>在标签页打开</button>
+  </aside>
+  <main>
+    <header class="study-banner">
+      <div class="banner-copy"><h1 id="title"></h1><p id="subtitle"></p></div>
+      <img class="study-mascot" src="assets/study-mascot.png" alt="" aria-hidden="true">
+    </header>
+    <p id="status" role="status" hidden></p>
+    <div id="view"></div>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "MOOC AI Question Bank",
+  "version": "0.6.0",
+  "description": "只读识别中国大学 MOOC 题目，分析、归档并导出学习笔记。",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "sidePanel", "clipboardWrite"],
+  "host_permissions": ["https://api.deepseek.com/*", "https://icourse163.org/*", "https://*.icourse163.org/*"],
+  "optional_host_permissions": ["https://*/*"],
+  "action": {"default_title": "打开 MOOC 题库"},
+  "side_panel": {"default_path": "index.html?panel"},
+  "options_ui": {"page": "index.html#settings", "open_in_tab": true},
+  "background": {"service_worker": "worker.js", "type": "module"},
+  "content_scripts": [{
+    "matches": ["https://icourse163.org/*", "https://*.icourse163.org/*"],
+    "js": ["capture.js"],
+    "run_at": "document_idle"
+  }]
+}
