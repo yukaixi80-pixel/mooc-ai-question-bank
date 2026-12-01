@@ -20,7 +20,7 @@ export function safeUrl(value, retainRoute = false) {
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password) return "";
-    const allowed = /^(?:id|tid|cid|quizId|examId|testId|lessonId|courseId|unitId|paperId|termId)$/i;
+    const allowed = /^(?:id|tid|cid|quizId|examId|testId|lessonId|courseId|unitId|paperId|termId|workId|workAnswerId)$/i;
     const publicParams = params => new URLSearchParams(
       [...params].filter(([key, val]) => allowed.test(key) && /^\d{1,24}$/.test(val))
     ).toString();

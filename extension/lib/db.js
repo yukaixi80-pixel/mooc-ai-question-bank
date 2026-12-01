@@ -2,8 +2,7 @@ import { addAnswer, clean, normalizeQuestion, signature, textList } from "./mode
 
 const schema = "mooc-ai-question-bank/v1";
 const seed = () => ({
-  schema, banks: ["默认题库", "概率论", "电路原理", "工程电磁场", "工程制图", "其他课程"]
-    .map((name, index) => ({ id: String(index + 1), name, category: "", description: "" })),
+  schema, banks: [{ id: "1", name: "默认题库", category: "", description: "" }],
   questions: [], topics: [], explanations: [], templates: [], jobs: [], aiTopicsLinked: true
 });
 let database;
@@ -130,6 +129,21 @@ export function prune(state) {
   const ids = new Set(state.questions.map(row => row.id));
   state.explanations = state.explanations.filter(row => ids.has(row.questionId));
   state.jobs = state.jobs.filter(row => ids.has(row.questionId));
+}
+
+export function transferBankQuestions(state, sourceId, targetId, selected, move) {
+  if (!targetId || targetId === sourceId || !state.banks.some(bank => bank.id === targetId)) {
+    throw new Error("请选择另一个有效题库");
+  }
+  let count = 0;
+  for (const row of state.questions) {
+    if (!selected.has(row.id) || !row.bankIds.includes(sourceId)) continue;
+    const bankIds = move ? row.bankIds.filter(id => id !== sourceId) : row.bankIds;
+    const next = [...new Set([...bankIds, targetId])];
+    if (move || next.length !== row.bankIds.length) count++;
+    row.bankIds = next;
+  }
+  return count;
 }
 
 export function saveTopic(state, topic) {

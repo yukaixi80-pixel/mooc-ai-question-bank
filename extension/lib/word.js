@@ -4,6 +4,8 @@ import {
 } from "../vendor/docx.mjs";
 import { clean, origins, preferred, questionStem, raster, stripWebMarks, types } from "./model.js";
 
+const productName = "学习通·MOOC题库";
+
 export const contents = {
   cover: "封面", toc: "目录", question: "题目", options: "全部选项", answer: "答案",
   briefExplanation: "简洁解析", explanation: "详细解析", topics: "知识点", formulas: "公式", pitfalls: "易错点",
@@ -142,7 +144,7 @@ export async function makeWord({ title, questions, topics, explanations, templat
   if (t.cover) {
     children.push(para(title, { spacing: { before: 3200, after: 400 }, alignment: AlignmentType.CENTER },
       { bold: true, size: Math.round(t.headingSize * 3) }));
-    children.push(para("MOOC AI Question Bank", { alignment: AlignmentType.CENTER }));
+    children.push(para(productName, { alignment: AlignmentType.CENTER }));
   }
   if (t.toc) {
     children.push(para("目录", { pageBreakBefore: t.cover }, { bold: true, size: Math.round(t.headingSize * 2) }));
@@ -264,7 +266,7 @@ export async function makeWord({ title, questions, topics, explanations, templat
     ]
   });
   const doc = new Document({
-    title, creator: "MOOC AI Question Bank", features: exact ? undefined : { updateFields: true },
+    title, creator: productName, features: exact ? undefined : { updateFields: true },
     styles: { default: { document: exact ? { run: { font: referenceFont, size: 24, language: { value: "zh-CN", eastAsia: "zh-CN" } } }
       : { run, paragraph: { spacing } } } },
     sections: [{
