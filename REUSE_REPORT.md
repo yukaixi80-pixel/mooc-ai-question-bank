@@ -1,5 +1,20 @@
 # 开源项目复用分析
 
+v0.7.0 的学习通适配参考了 [chaoxing-question-exporter](https://github.com/suyu-ops/chaoxing-question-exporter) 和 [chaoxing-work-export](https://github.com/chenhuilin2/chaoxing-work-export) 公布的题面 DOM 选择器。扩展沿用自身的只读解析器，添加了学习通页面选择器和可见答案校验。
+
+## 题库交互参考
+
+2026-12-01 查询 GitHub 的 Star 数据。按相关性选取桌面复习工具和题库管理系统，Star 仅用于比较项目关注度。
+
+| 项目 | Star | 参考做法 |
+|---|---:|---|
+| [Anki](https://github.com/ankitects/anki) | 33,144 | 浏览器把筛选与已选题的操作分开，支持批量换牌组。[官方手册](https://docs.ankiweb.net/browsing.html) |
+| [CompetitiveProgrammingQuestionBank](https://github.com/smv1999/CompetitiveProgrammingQuestionBank) | 1,282 | 主要按主题提供题目和题解资源，作为静态题库的对照。 |
+| [math-question-bank](https://github.com/JudgePeach/math-question-bank) | 434 | 支持按来源、关键词和知识点组合筛选，区分全选本页与筛选结果。 |
+| [QuestionBank](https://github.com/gygy-open/question-bank) | 100 | 支持多条件筛选、批量操作和知识点关联。 |
+
+本扩展增加了题型、来源、状态和知识点组合筛选，区分本页与全部筛选结果的选题范围。批量加入或移至题库沿用现有共享题目记录，保留该题的答案、解析和知识点。
+
 核对日期为 2026-11-30。以下结论来自 GitHub 源码快照、提交记录和许可证文件。四个指定仓库均成功拉取。
 
 | 来源项目 | 实际检查的模块 | 复用方式 | 许可证 | 本项目处理 |
