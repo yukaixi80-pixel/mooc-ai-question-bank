@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { complete, endpoint, validateAnswer } from "../extension/lib/ai.js";
-import { associateAiTopics, backup, descendants, restore, saveQuestions, saveTopic, updateTopicLinks } from "../extension/lib/db.js";
+import { associateAiTopics, backup, descendants, restore, saveQuestions, saveTopic, transferBankQuestions, updateTopicLinks } from "../extension/lib/db.js";
 import { normalizeQuestion, preferred, questionStem, safeUrl, signature } from "../extension/lib/model.js";
 import { makeWord, presets } from "../extension/lib/word.js";
 
@@ -118,6 +118,21 @@ test("AI topic association reuses existing topics and keeps manual removals", ()
   assert.deepEqual(restore(legacy).questions[0].topicIds, ["existing"]);
 });
 
+test("bulk adding and moving preserve question identity and explanations", () => {
+  const state = restore(emptyBackup);
+  saveQuestions(state, [question], ["one"]);
+  const [row] = state.questions;
+  state.explanations.push({ questionId: row.id, explanation: "已有解析。" });
+  const selected = new Set([row.id, "missing"]);
+  assert.equal(transferBankQuestions(state, "one", "two", selected, false), 1);
+  assert.equal(transferBankQuestions(state, "one", "two", selected, false), 0);
+  assert.equal(transferBankQuestions(state, "one", "two", selected, true), 1);
+  assert.deepEqual(row.bankIds, ["two"]);
+  assert.equal(state.questions.length, 1);
+  assert.equal(state.explanations[0].questionId, row.id);
+  assert.throws(() => transferBankQuestions(state, "two", "two", selected, true), /有效题库/);
+});
+
 test("brief Word export uses AI reasoning even when a preferred official answer has no reasoning", async () => {
   const { blob } = await makeWord({
     title: "简洁解析测试", questions: [{ ...question, id: "q1", answers: [
@@ -169,7 +184,9 @@ test("MV3 content permissions and read-only capture boundary", async () => {
   const source = await readFile(new URL("../extension/capture.js", import.meta.url), "utf8");
   assert.equal(manifest.manifest_version, 3);
   assert.deepEqual(manifest.content_scripts.flatMap(item => item.js), ["capture.js"]);
-  assert.ok(manifest.content_scripts[0].matches.every(item => item.endsWith("icourse163.org/*")));
+  assert.deepEqual(manifest.content_scripts[0].matches, [
+    "https://*.icourse163.org/*", "https://*.chaoxing.com/*", "https://*.xuexitong.com/*"
+  ]);
   assert.ok(!manifest.permissions.some(name => ["cookies", "scripting", "webRequest", "tabs"].includes(name)));
   assert.doesNotMatch(source, /\.(?:click|submit|requestSubmit|dispatchEvent|execCommand|fetch)\s*\(|\.(?:value|checked)\s*=(?!=)/);
   assert.doesNotMatch(source, /document\.cookie|XMLHttpRequest|chrome\.storage/);

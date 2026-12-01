@@ -102,6 +102,19 @@ try {
   const iconResult = worker ? await worker.evaluate(() => chrome.sidePanel.getPanelBehavior())
     : await page.evaluate(() => chrome.sidePanel.getPanelBehavior());
   assert.equal(iconResult.openPanelOnActionClick, true);
+  const extensionName = "学习通·MOOC题库";
+  assert.equal(await page.title(), extensionName);
+  assert.equal(await page.evaluate(() => chrome.runtime.getManifest().name), extensionName);
+  assert.equal(await page.locator(".brand strong").textContent(), extensionName);
+  await page.getByRole("link", { name: "题库管理", exact: true }).click();
+  await page.getByLabel("当前题库").waitFor();
+  assert.deepEqual(await page.getByLabel("当前题库").locator("option").allTextContents(), ["默认题库"]);
+  await page.getByText("题库管理与备份", { exact: true }).click();
+  await page.getByText("新建题库", { exact: true }).click();
+  const newBankForm = page.locator('details:has(> summary:text-is("新建题库"))');
+  await newBankForm.getByLabel("题库名称").fill("概率论");
+  await newBankForm.getByRole("button", { name: "保存题库", exact: true }).click();
+  await page.getByText("题库已保存。", { exact: true }).waitFor();
 
   await page.getByRole("link", { name: "智能识题" }).click();
   await page.locator("p.question").filter({ hasText: "独立事件 A 与 B 满足什么关系" }).waitFor();
@@ -195,7 +208,7 @@ try {
   await page.getByText("完成", { exact: true }).waitFor();
 
   await page.getByRole("link", { name: "题库管理" }).click();
-  await page.getByLabel("当前题库").selectOption("2");
+  await page.getByLabel("当前题库").selectOption({ label: "概率论" });
   await page.getByRole("link", { name: /查看详情 · 独立事件 A/ }).waitFor();
   await page.getByText("题库管理与备份", { exact: true }).click();
   await page.getByText("导入、导出与备份", { exact: true }).click();
@@ -206,7 +219,7 @@ try {
   assert.ok(!jsonText.includes("local-test-key"));
   assert.ok(!jsonText.includes("token=secret"));
   const json = JSON.parse(jsonText);
-  assert.deepEqual(json.questions[0].bankIds, ["1", "2"]);
+  assert.deepEqual(json.questions[0].bankIds, ["1", json.banks.find(bank => bank.name === "概率论").id]);
   assert.equal(json.topics[0].name, "独立事件");
   assert.equal(json.explanations.length, 1);
   await page.getByLabel("选择 JSON 文件").setInputFiles({
@@ -221,7 +234,7 @@ try {
   });
   await page.getByRole("button", { name: "导入 JSON" }).click();
   await page.getByText("导入完成。", { exact: true }).waitFor();
-  assert.equal(await page.getByLabel("当前题库").locator("option").count(), 13);
+  assert.equal(await page.getByLabel("当前题库").locator("option").count(), 5);
   await page.getByLabel("当前题库").selectOption({ label: "分页验收" });
   await page.getByText("第 1 / 3 页", { exact: true }).waitFor();
   await page.getByLabel("搜索题目").fill("分页样题");
@@ -251,6 +264,50 @@ try {
   await page.getByLabel("搜索题目").fill("分页样题 21");
   assert.equal(await page.locator(".bank-question").count(), 1);
   assert.equal(await page.getByRole("button", { name: "下一页" }).count(), 0);
+  await page.getByText("筛选题目", { exact: true }).click();
+  await page.getByLabel("题型", { exact: true }).selectOption("fill_blank");
+  await page.getByText("没有符合筛选条件的题目。", { exact: true }).waitFor();
+  await page.getByLabel("题型", { exact: true }).selectOption("single_choice");
+  await page.getByLabel("状态", { exact: true }).selectOption("explanation");
+  await page.getByLabel("来源", { exact: true }).selectOption("mooc");
+  assert.equal(await page.locator(".bank-question").count(), 1);
+  await page.getByRole("button", { name: "取消选择" }).click();
+  await page.getByRole("button", { name: "选中本页" }).click();
+  await page.getByText("整理所选题目", { exact: true }).click();
+  await page.getByLabel("批量操作的目标题库").selectOption("1");
+  await page.getByRole("button", { name: "加入目标题库" }).click();
+  await page.getByText("已加入另一题库：1 道题。", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "移至目标题库" }).click();
+  await page.getByText("已移至另一题库：1 道题。", { exact: true }).waitFor();
+  assert.equal(await page.locator(".bank-question").count(), 0);
+  await page.getByLabel("当前题库").selectOption("1");
+  await page.getByLabel("搜索题目").fill("分页样题 21");
+  await page.locator(".bank-question .question").filter({ hasText: "分页样题 21" }).waitFor();
+  const cx = "https://mooc1.chaoxing.com";
+  const cxFixture = await readFile(new URL("./chaoxing.html", import.meta.url), "utf8");
+  await context.route(cx + "/work/mock**", route => route.fulfill({ contentType: "text/html; charset=utf-8",
+    body: route.request().url().includes("/mock-chapter")
+      ? '<div class="TiMu newTiMu"><div class="Zy_TItle"><i class="fl">3.</i><div class="qtContent">【判断题】章节练习题。</div></div><ul class="Zy_ulTop"><li>A. 正确</li><li>B. 错误</li></ul></div>'
+      : cxFixture
+  }));
+  await mooc.goto(cx + "/work/mock?workId=170&token=secret");
+  await mooc.evaluate(() => {
+    window.cxActions = 0;
+    for (const type of ["input", "change", "click", "submit"]) document.addEventListener(type, () => window.cxActions++);
+  });
+  await page.getByRole("link", { name: "智能识题", exact: true }).click();
+  await page.locator(".scan-toolbar").getByText("学习通练习应选哪项？", { exact: true }).waitFor();
+  await page.getByText("1 / 3", { exact: true }).waitFor();
+  await page.getByText(/已跳过 1 道使用专用字体/).waitFor();
+  await page.getByText("B. 概率相乘", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "下一题", exact: true }).click();
+  await page.locator(".scan-toolbar").getByText("选择所有可能事件。", { exact: true }).waitFor();
+  await page.locator("#scan-answer").getByText("官方公布", { exact: true }).waitFor();
+  await page.locator("#scan-answer").getByText("AB", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "下一题", exact: true }).click();
+  await page.locator(".scan-toolbar").getByText("章节练习题。", { exact: true }).waitFor();
+  await page.locator(".scan-toolbar .pill").filter({ hasText: "判断题" }).waitFor();
+  assert.equal(await mooc.evaluate(() => window.cxActions), 0);
   assert.ok(answers >= 3);
   assert.deepEqual(errors, []);
   console.log(channel + ": loaded MV3 and passed scan → AI → two banks → topic → batch explanation → DOCX");
