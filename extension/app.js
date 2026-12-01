@@ -1,5 +1,5 @@
 import { analyze, complete, endpoint } from "./lib/ai.js";
-import { associateAiTopics, backup, classifiedWorkspace, descendants, explanationRecord, prune, restore, saveQuestions, saveTopic, updateTopicLinks, workspace } from "./lib/db.js";
+import { associateAiTopics, backup, classifiedWorkspace, descendants, explanationRecord, prune, restore, saveQuestions, saveTopic, transferBankQuestions, updateTopicLinks, workspace } from "./lib/db.js";
 import { missingImageOrigins, prepareImages } from "./lib/images.js";
 import { addAnswer, answerRecord, clean, defaults, filterText, lines, normalizeQuestion, origins, preferred, questionStem, raster, signature, types } from "./lib/model.js";
 import { toJson } from "./lib/quizvault-json.js";
@@ -8,7 +8,7 @@ import { contents, makeWord, normalTemplate, presets, topicPath } from "./lib/wo
 
 const panel = new URLSearchParams(location.search).has("panel");
 const nav = {
-  scan: ["智能识题", "打开中国大学 MOOC 的练习页后查看题目和 AI 答案。"],
+  scan: ["智能识题", "打开中国大学 MOOC 或学习通练习页，查看题目和 AI 答案。"],
   banks: ["题库管理", "搜索、编辑和备份本地题库。"],
   topics: ["知识点", "查看 AI 自动归类的题目，也可以手动调整知识点关联。"],
   explain: ["解析中心", "生成详细解析，并查看批次进度。"],
@@ -27,6 +27,13 @@ const topicMenu = (data, value, multiple = true, placeholder = "无") => select(
 ], value, multiple);
 const questionName = question => clean(questionStem(question).split("\n")[0] || question.title || "图片题", 130);
 const questionState = question => question.incomplete || !preferred(question) || preferred(question).uncertain;
+const platformNames = { mooc: "中国大学 MOOC", chaoxing: "学习通", other: "其他来源" };
+function questionPlatforms(row) {
+  const urls = [row.url, ...(row.sources || []).map(source => source.url)].filter(Boolean);
+  const platforms = urls.map(url => /^https:\/\/(?:[\w-]+\.)*icourse163\.org(?=[:/]|$)/i.test(url) ? "mooc"
+    : /^https:\/\/(?:[\w-]+\.)*(?:chaoxing|xuexitong)\.com(?=[:/]|$)/i.test(url) ? "chaoxing" : "other");
+  return new Set(platforms.length ? platforms : ["other"]);
+}
 const storeSettings = async () => ({ ...defaults, ...(await chrome.storage.local.get("settings")).settings });
 let statusTimer;
 const status = (message = "", error = false) => {
@@ -76,7 +83,7 @@ function details(text, ...items) {
 const optionalPermission = async origins => !origins.length || chrome.permissions.request({ origins });
 
 const scanSession = tabId => ({
-  rows: [], index: 0, tabId, message: "", edited: new Map(), analyses: new Map(), saved: new Map(),
+  rows: [], index: 0, tabId, message: "", unreadable: 0, edited: new Map(), analyses: new Map(), saved: new Map(),
   running: false
 });
 let current = scanSession(null);
@@ -192,7 +199,7 @@ async function scan(force = false) {
   let [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!panel && tab?.url?.startsWith(chrome.runtime.getURL(""))) {
     const candidates = await chrome.tabs.query({
-      currentWindow: true, url: ["https://icourse163.org/*", "https://*.icourse163.org/*"]
+      currentWindow: true, url: chrome.runtime.getManifest().content_scripts.flatMap(script => script.matches)
     });
     tab = candidates.find(item => item.id === current.tabId) ??
       candidates.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0] ?? tab;
@@ -201,10 +208,12 @@ async function scan(force = false) {
   const changedTab = current.tabId !== tab.id;
   if (changedTab) current = scanSession(tab.id);
   const previousRows = current.rows;
+  const previousUnreadable = current.unreadable;
   try {
     const response = await chrome.tabs.sendMessage(tab.id, { type: "MOOC_SCAN" }, { frameId: 0 });
     if (sequence !== revision) return;
     if (response.error) throw new Error(response.error);
+    current.unreadable = response.unreadable || 0;
     const previous = current.rows[current.index]?.key;
     const occurrences = new Map();
     current.rows = response.rows.map(normalizeQuestion).map((row, index) => {
@@ -217,15 +226,16 @@ async function scan(force = false) {
     });
     const retained = current.rows.findIndex(row => row.key === previous);
     current.index = retained >= 0 ? retained : Math.min(current.index, Math.max(0, current.rows.length - 1));
-    current.message = current.rows.length ? "" : "暂未读到题目。请进入有题目的练习，并在题目加载后重新扫描。";
+    current.message = current.rows.length ? "" : "暂未读到可识别的题目。请展开练习题目并重新扫描。";
   } catch (error) {
     if (sequence !== revision) return;
     current.rows = [];
     current.index = 0;
-    current.message = "请在当前标签页打开中国大学 MOOC 练习。首次安装后，请刷新已打开的练习页面。";
+    current.unreadable = 0;
+    current.message = "请在当前标签页打开中国大学 MOOC 或学习通练习。首次安装或升级后，请刷新练习页面。";
   }
   if ((force || changedTab) && screen() === "scan") await render();
-  else if (previousRows.length !== current.rows.length || current.rows.some((row, index) =>
+  else if (previousUnreadable !== current.unreadable || previousRows.length !== current.rows.length || current.rows.some((row, index) =>
     row.key !== previousRows[index].key || questionVersion(row) !== questionVersion(previousRows[index]))) renderScanIfIdle();
   autoAnswer().catch(fail);
 }
@@ -275,7 +285,7 @@ function answersView(row, collapseReason = false) {
   )) : muted("暂无答案。");
 }
 
-function editFields(row, save) {
+function editFields(row, save, label = "编辑题目") {
   const type = select(Object.entries(types), row.type);
   const title = input(row.title, { maxLength: 300 });
   const stem = area(row.stem, 5);
@@ -284,7 +294,7 @@ function editFields(row, save) {
   const images = input("", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp", multiple: true });
   const removeImages = check("替换现有图片");
   const review = check("识别待核对", row.incomplete);
-  return details("编辑题目",
+  return details(label,
     cols(field("类型", type), field("标题", title)), field("题干", stem),
     field("选项（每行一项）", options), field("公式（每行一项）", formulas),
     field("添加图片", images), bar(removeImages.label, review.label),
@@ -371,6 +381,13 @@ function scanAnswer(row) {
 function scanView(data, settings) {
   const total = current.rows.length;
   const row = current.rows[current.index];
+  const unreadableNotice = current.unreadable ? muted("已跳过 " + current.unreadable + " 道使用专用字体的学习通题目，可手动录入。") : null;
+  const manualEntry = () => editFields(normalizeQuestion({ capturedAt: new Date().toISOString() }), async next => {
+    current.index = current.rows.length;
+    current.rows.push({ ...next, key: "manual-" + crypto.randomUUID() });
+    await render();
+    autoAnswer().catch(fail);
+  }, "手动录入题目");
   const rescan = secondary("重新扫描", async () => {
     manualScan = true;
     status("正在扫描练习页…");
@@ -388,16 +405,9 @@ function scanView(data, settings) {
     autoAnswer().catch(fail);
   };
   if (!row) {
-    const empty = normalizeQuestion({ course: "", capturedAt: new Date().toISOString() });
     return [
-      sheet(muted(current.message || "打开练习页后，使用工具栏按钮打开侧栏。"), bar(rescan)),
-      sheet(editFields(empty, async next => {
-        const key = "manual-" + crypto.randomUUID();
-        current.rows = [{ ...next, key }];
-        current.index = 0;
-        await render();
-        autoAnswer().catch(fail);
-      }))
+      sheet(muted(current.message || "打开练习页后，使用工具栏按钮打开侧栏。"), unreadableNotice, bar(rescan)),
+      sheet(manualEntry())
     ];
   }
   const goto = (index) => { current.index = index; render().then(() => autoAnswer()).catch(fail); };
@@ -408,7 +418,9 @@ function scanView(data, settings) {
   return [
     node("section", { className: "sheet scan-toolbar" },
       bar(previous, pill((current.index + 1) + " / " + total), next, rescan),
+      unreadableNotice,
       heading("题目"), presentQuestion(row), editFields(row, edit),
+      current.unreadable ? manualEntry() : null,
       targetBanks(data, row)),
     node("section", { className: "sheet answer-sheet" }, heading("答案与解析"),
       !settings.key ? muted("填写 API Key 后，识题会自动生成答案。") : null,
@@ -520,7 +532,7 @@ function importExport(data, bank) {
   const json = (value, name) => download(toJson(value), filename(name) + ".json", "application/json;charset=utf-8");
   return details("导入、导出与备份",
     bar(bank ? secondary("导出当前题库 JSON", () => json(backup(data, bank.id), bank.name)) : null,
-      secondary("备份全部数据", () => json(backup(data), "MOOC-题库备份"))),
+      secondary("备份全部数据", () => json(backup(data), chrome.runtime.getManifest().name + "-备份"))),
     field("选择 JSON 文件", file), field("导入方式", method),
     primary("导入 JSON", async () => {
       const upload = file.files[0];
@@ -602,6 +614,13 @@ function bankView(data) {
   for (const id of browse.selected) if (!bankQuestionIds.has(id)) browse.selected.delete(id);
   const scope = topicMenu(data, browse.topic, false, "全部知识点");
   const query = input(browse.query, { type: "search", placeholder: "搜索题干、答案、来源或选项" });
+  const typeFilter = select([["", "全部题型"], ...Object.entries(types)], browse.type || "");
+  const sourceFilter = select([["", "全部来源"], ...Object.entries(platformNames)], browse.source || "");
+  const stateFilter = select([["", "全部状态"], ["review", "待核验"], ["answer", "缺答案"], ["explanation", "缺详细解析"]], browse.state || "");
+  typeFilter.setAttribute("aria-label", "题型");
+  sourceFilter.setAttribute("aria-label", "来源");
+  stateFilter.setAttribute("aria-label", "状态");
+  const explained = new Set(data.explanations.filter(item => item.explanation || item.steps).map(item => item.questionId));
   const list = node("div");
   const count = muted("");
   const selection = browse.selected;
@@ -627,19 +646,34 @@ function bankView(data) {
     previous, pageLabel, next);
   const actions = bar();
   const selectShown = secondary("选中筛选结果", () => { for (const row of shown) selection.add(row.id); filter(); });
+  const selectPage = secondary("选中本页", () => {
+    const start = (page - 1) * bankPageSize;
+    for (const row of shown.slice(start, start + bankPageSize)) selection.add(row.id);
+    renderPage();
+  });
   const updateSelection = () => {
-    count.textContent = shown.length + " 道题 · 已选择 " + selection.size + " 道";
+    const hiddenSelected = selection.size - shown.filter(row => selection.has(row.id)).length;
+    count.textContent = shown.length + " 道题 · 已选择 " + selection.size + " 道" +
+      (hiddenSelected ? "（其中 " + hiddenSelected + " 道在筛选范围外）" : "");
     actions.hidden = !selection.size;
-    selectShown.hidden = !shown.length;
+    selectPage.hidden = !shown.length;
+    selectShown.hidden = shown.length <= bankPageSize;
   };
   function filter(reset = false) {
     if (reset) page = 1;
     topicFilter = scope.value;
     browse.topic = topicFilter;
     browse.query = query.value;
+    browse.type = typeFilter.value;
+    browse.source = sourceFilter.value;
+    browse.state = stateFilter.value;
     const ids = descendants(data.topics, [topicFilter]);
     shown = data.questions.filter(row => row.bankIds.includes(bank.id) &&
       (!topicFilter || row.topicIds.some(id => ids.has(id))) &&
+      (!browse.type || row.type === browse.type) &&
+      (!browse.source || questionPlatforms(row).has(browse.source)) &&
+      (browse.state === "review" ? questionState(row) :
+        browse.state === "answer" ? !preferred(row) : browse.state !== "explanation" || !explained.has(row.id)) &&
       filterText([row.title, questionStem(row), row.course, ...row.options.map(item => item.text),
         ...row.answers.map(item => item.answer + " " + item.answerContent)].join(" "), query.value));
     renderPage();
@@ -660,17 +694,28 @@ function bankView(data) {
         else selection.delete(row.id);
         updateSelection();
       } }), node("strong", {}, "题目 " + (start + index + 1)), pill(types[row.type]),
+        [...questionPlatforms(row)].filter(key => key !== "other").map(key => pill(platformNames[key])),
         questionState(row) ? pill("待核验") : null),
       fixedText(questionStem(row) || row.title || "图片题"),
       row.options.map(option => node("p", { className: "bank-option" }, node("b", {}, option.key + ". "), option.text)),
       node("div", { className: "bank-answer" },
         node("p", {}, node("strong", {}, "答案"), " " + answerPreview(row)),
         node("a", { href: "#banks/" + row.id, "aria-label": "查看详情 · " + questionName(row) }, "查看详情")))));
-    if (!shown.length) list.append(muted(query.value || topicFilter ? "没有符合筛选条件的题目。" : "此题库还没有题目。"));
+    if (!shown.length) list.append(muted(bankQuestionIds.size ? "没有符合筛选条件的题目。" : "此题库还没有题目。"));
   }
-  scope.addEventListener("change", () => filter(true));
+  for (const filterControl of [scope, typeFilter, sourceFilter, stateFilter]) {
+    filterControl.addEventListener("change", () => filter(true));
+  }
   query.addEventListener("input", () => filter(true));
   filter();
+  const filters = details("筛选题目", cols(field("题型", typeFilter), field("来源", sourceFilter),
+    field("状态", stateFilter), data.topics.length ? field("知识点筛选", scope) : null),
+    button("清除筛选", () => {
+      for (const control of [scope, typeFilter, sourceFilter, stateFilter, query]) control.value = "";
+      filter(true);
+    }));
+  filters.open = !!(browse.type || browse.source || browse.state || browse.topic || browse.filtersOpen);
+  filters.addEventListener("toggle", () => { if (filters.isConnected) browse.filtersOpen = filters.open; });
   tools.append(details("题库管理与备份", field("搜索题库", bankSearch),
       bank.category ? muted(bank.category) : null, bank.description ? fixedText(bank.description) : null,
       bankEditor(null, "新建题库"), importExport(data, bank),
@@ -702,6 +747,17 @@ function bankView(data) {
             status("题库已删除。");
           })
         ))));
+  const transfer = async move => {
+    let count;
+    await workspace(state => { count = transferBankQuestions(state, bank.id, targetsForSelection.value, selection, move); });
+    if (move) { selection.clear(); await render(); }
+    status(count ? (move ? "已移至另一题库：" : "已加入另一题库：") + count + " 道题。" : "目标题库已包含所选题目。");
+  };
+  const targetsForSelection = select([["", "请选择题库"], ...data.banks.filter(item => item.id !== bank.id)
+    .map(item => [item.id, item.name])], "");
+  targetsForSelection.setAttribute("aria-label", "批量操作的目标题库");
+  const organize = data.banks.length > 1 ? details("整理所选题目", field("批量操作的目标题库", targetsForSelection),
+    bar(primary("加入目标题库", () => transfer(false)), secondary("移至目标题库", () => transfer(true)))) : null;
   actions.append(secondary("取消选择", () => { selection.clear(); filter(); }),
         secondary("导出所选题目为 Word", async () => {
           await exportWord(data, bank, data.questions.filter(row => selection.has(row.id)), presets[0]);
@@ -716,11 +772,11 @@ function bankView(data) {
           selection.clear();
           await render();
           status("所选题目已移出题库。");
-        }));
+        }), ...(organize ? [organize] : []));
   return [
     tools,
-    sheet(heading("题目"), cols(field("搜索题目", query), data.topics.length ? field("知识点筛选", scope) : null),
-      bar(selectShown, pageSize), actions, count, list, footerPager)
+    sheet(heading("题目"), field("搜索题目", query), filters,
+      bar(selectPage, selectShown, pageSize), actions, count, list, footerPager)
   ];
 }
 
