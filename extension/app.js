@@ -83,7 +83,7 @@ function details(text, ...items) {
 const optionalPermission = async origins => !origins.length || chrome.permissions.request({ origins });
 
 const scanSession = tabId => ({
-  rows: [], index: 0, tabId, message: "", unreadable: 0, edited: new Map(), analyses: new Map(), saved: new Map(),
+  rows: [], index: 0, tabId, message: "", unreadable: 0, examInProgress: false, edited: new Map(), analyses: new Map(), saved: new Map(),
   running: false
 });
 let current = scanSession(null);
@@ -209,11 +209,14 @@ async function scan(force = false) {
   if (changedTab) current = scanSession(tab.id);
   const previousRows = current.rows;
   const previousUnreadable = current.unreadable;
+  const previousMessage = current.message;
+  const previousExamState = current.examInProgress;
   try {
     const response = await chrome.tabs.sendMessage(tab.id, { type: "MOOC_SCAN" }, { frameId: 0 });
     if (sequence !== revision) return;
     if (response.error) throw new Error(response.error);
     current.unreadable = response.unreadable || 0;
+    current.examInProgress = response.examInProgress === true;
     const previous = current.rows[current.index]?.key;
     const occurrences = new Map();
     current.rows = response.rows.map(normalizeQuestion).map((row, index) => {
@@ -225,17 +228,21 @@ async function scan(force = false) {
       return { ...row, number: row.number || String(index + 1), ...edited, key };
     });
     const retained = current.rows.findIndex(row => row.key === previous);
-    current.index = retained >= 0 ? retained : Math.min(current.index, Math.max(0, current.rows.length - 1));
-    current.message = current.rows.length ? "" : "暂未读到可识别的题目。请展开练习题目并重新扫描。";
+    const priorKeys = new Set(previousRows.map(row => row.key));
+    current.index = retained >= 0 ? retained : current.rows.some(row => priorKeys.has(row.key))
+      ? Math.min(current.index, current.rows.length - 1) : 0;
+    current.message = current.examInProgress ? "考试页面已暂停识题。请在考试结束后打开试卷详情，再使用智能识题。"
+      : current.rows.length ? "" : "暂未读到可识别的题目。请打开练习题目或交卷后的试卷详情，再重新扫描。";
   } catch (error) {
     if (sequence !== revision) return;
     current.rows = [];
     current.index = 0;
     current.unreadable = 0;
+    current.examInProgress = false;
     current.message = "请在当前标签页打开中国大学 MOOC 或学习通练习。首次安装或升级后，请刷新练习页面。";
   }
-  if ((force || changedTab) && screen() === "scan") await render();
-  else if (previousUnreadable !== current.unreadable || previousRows.length !== current.rows.length || current.rows.some((row, index) =>
+  if ((force || changedTab || previousExamState !== current.examInProgress) && screen() === "scan") await render();
+  else if (previousMessage !== current.message || previousUnreadable !== current.unreadable || previousRows.length !== current.rows.length || current.rows.some((row, index) =>
     row.key !== previousRows[index].key || questionVersion(row) !== questionVersion(previousRows[index]))) renderScanIfIdle();
   autoAnswer().catch(fail);
 }
@@ -379,6 +386,7 @@ function scanAnswer(row) {
 }
 
 function scanView(data, settings) {
+  if (current.examInProgress) return [sheet(muted(current.message))];
   const total = current.rows.length;
   const row = current.rows[current.index];
   const unreadableNotice = current.unreadable ? muted("已跳过 " + current.unreadable + " 道使用专用字体的学习通题目，可手动录入。") : null;
