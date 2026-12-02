@@ -55,6 +55,7 @@ try {
     if (prompt.includes("字符串 explanation")) explanationRequests++;
     assert.ok(!JSON.stringify(payload).includes("未触碰"));
     assert.ok(!JSON.stringify(payload).includes("不应采集"));
+    assert.ok(!JSON.stringify(payload).includes("进行中考试题面"));
     assert.ok(!JSON.stringify(payload).includes("（1分）"));
     if (!prompt.includes("连通性") && !prompt.includes('{"ok":true}') && JSON.stringify(payload).includes("独立事件")) {
       assert.ok(Array.isArray(payload) && payload.some(item => item.type === "image_url"));
@@ -283,12 +284,114 @@ try {
   await page.getByLabel("当前题库").selectOption("1");
   await page.getByLabel("搜索题目").fill("分页样题 21");
   await page.locator(".bank-question .question").filter({ hasText: "分页样题 21" }).waitFor();
+
+  await context.route(host + "/learn/mock-exam**", route => route.fulfill({ contentType: "text/html; charset=utf-8", body: `
+    <main>
+      <h1>课程考试</h1>
+      <button>交卷</button>
+      <section class="question-item"><h3 class="question-title">进行中考试题面</h3></section>
+    </main>`
+  }));
+  await mooc.goto(host + "/learn/mock-exam#/learn/examObject?id=321");
+  await page.getByRole("link", { name: "智能识题", exact: true }).click();
+  await page.getByText(/考试页面已暂停识题/).waitFor();
+  assert.equal(await page.getByRole("button", { name: "重新扫描" }).count(), 0);
+  assert.equal(await page.getByText("进行中考试题面").count(), 0);
+  await mooc.evaluate(() => {
+    document.querySelector("main").innerHTML = `
+      <h1>试卷回顾</h1>
+      <div class="exam-result">
+        <article class="question-block">
+          <h3>1. 下列哪项是可再生能源？</h3>
+          <ul class="option-list"><li>A、太阳能</li><li>B、煤</li></ul>
+          <div class="my-answer">不应采集</div>
+          <div class="j-correctAnswer">正确答案：A</div>
+        </article>
+        <fieldset><legend>2. 简答题</legend><p class="question-content">简述太阳能的用途。</p></fieldset>
+        <article hidden class="question-block"><h3>隐藏试题</h3></article>
+      </div>`;
+  });
+  await page.locator(".scan-toolbar").getByText("下列哪项是可再生能源？", { exact: true }).waitFor();
+  await page.getByText("1 / 2", { exact: true }).waitFor();
+  await page.locator(".scan-toolbar .option").getByText("太阳能", { exact: true }).waitFor();
+  await page.locator("#scan-answer").getByText("官方公布", { exact: true }).waitFor();
+  assert.equal(await page.getByText("不应采集").count(), 0);
+  await page.getByRole("button", { name: "下一题", exact: true }).click();
+  await page.locator(".scan-toolbar").getByText("简述太阳能的用途。", { exact: true }).waitFor();
+
+  const newExam = "https://icourse163.org/mooc/main/newExam?eid=321";
+  await context.route(newExam, route => route.fulfill({ contentType: "text/html; charset=utf-8", body: `
+    <div class="index-module__newExamBody__fixture">
+      <header><h1>期中考试</h1><span>正在答题</span></header>
+      <main class="index-module__examMainColumn__fixture">
+        <div id="123456" class="index-module__moocQuestionContainer__fixture index-module__examQuestion__fixture">
+          <div class="index-module__questionBaseInfo__fixture">
+            <span class="index-module__index__fixture">1.</span><span class="ant-tag">单选</span><span>(1分)</span>
+          </div>
+          <div class="index-module__questionInfo__fixture"><p>进行中考试题面</p></div>
+          <div class="index-module__optionBody__fixture"><label><input type="radio"></label><span>A.</span><span>北方</span></div>
+          <div class="index-module__optionBody__fixture"><label><input type="radio" checked></label><span>B.</span><span>南方</span></div>
+        </div>
+      </main>
+    </div>` }));
+  await page.getByRole("link", { name: "题库管理", exact: true }).click();
+  await mooc.goto(newExam);
+  await page.getByRole("link", { name: "智能识题", exact: true }).click();
+  await page.getByText(/考试页面已暂停识题/).waitFor();
+  await mooc.evaluate(() => {
+    document.querySelector('[class*="__newExamBody__"]').classList.add("index-module__examResultLayout__fixture");
+    document.querySelector("header span").textContent = "等待成绩公布...";
+    document.querySelector('[class*="__questionInfo__"] p').textContent = "请选择正确的方向。";
+  });
+  const newExamStillActive = await page.evaluate(async url => {
+    const [tab] = await chrome.tabs.query({ url });
+    return chrome.tabs.sendMessage(tab.id, { type: "MOOC_SCAN" }, { frameId: 0 });
+  }, newExam.split("?")[0] + "*");
+  assert.equal(newExamStillActive.examInProgress, true);
+  assert.deepEqual(newExamStillActive.rows, []);
+  await mooc.evaluate(() => {
+    document.querySelectorAll("input").forEach(input => { input.disabled = true; });
+  });
+  await page.locator(".scan-toolbar").getByText("请选择正确的方向。", { exact: true }).waitFor();
+  await page.locator(".scan-toolbar .option").getByText("北方", { exact: true }).waitFor();
+  await page.locator(".scan-toolbar .option").getByText("南方", { exact: true }).waitFor();
+  assert.equal(await page.locator("#scan-answer").getByText("官方公布", { exact: true }).count(), 0);
+  await page.getByRole("link", { name: "题库管理", exact: true }).click();
+
   const cx = "https://mooc1.chaoxing.com";
   const cxFixture = await readFile(new URL("./chaoxing.html", import.meta.url), "utf8");
   await context.route(cx + "/work/mock**", route => route.fulfill({ contentType: "text/html; charset=utf-8",
     body: route.request().url().includes("/mock-chapter")
-      ? '<div class="TiMu newTiMu"><div class="Zy_TItle"><i class="fl">3.</i><div class="qtContent">【判断题】章节练习题。</div></div><ul class="Zy_ulTop"><li>A. 正确</li><li>B. 错误</li></ul></div>'
-      : cxFixture
+      ? '<iframe title="章节作业" src="/work/mock-wrapper"></iframe>'
+      : route.request().url().includes("/mock-wrapper")
+      ? '<iframe title="批阅结果" src="/work/mock-graded"></iframe>'
+      : route.request().url().includes("/mock-graded") ? `
+        <div class="TiMu newTiMu">
+          <div class="Zy_TItle"><i class="fl">3</i><div class="font-cxsecret fontLabel qtContent"><span class="newZy_TItle">【多选题】</span>以下哪些说法符合题意？</div></div>
+          <form><ul class="Zy_ulTop qtDetail" aria-hidden="true">
+            <li><i>A、</i><a class="fl" aria-hidden="true">选项甲</a><span aria-hidden="true">不应采集</span></li>
+            <li><i>B、</i><a class="fl" aria-hidden="true">选项乙</a></li>
+            <li hidden><i>C、</i><a class="fl" aria-hidden="true">不应采集</a></li>
+          </ul></form>
+          <div class="newAnswerBx">我的答案：AB</div>
+        </div>
+        <div class="TiMu newTiMu">
+          <div class="Zy_TItle"><i class="fl">4</i><div class="font-cxsecret fontLabel qtContent"><span class="newZy_TItle">【判断题】</span>两条直线相交于一点。</div></div>
+          <div class="newAnswerBx">我的答案：对</div>
+        </div>
+        <section class="questionLi">
+          <div class="qtContent">速度的国际单位是____。</div>
+          <div class="blankList2"><textarea name="answerEditor5">不应采集</textarea></div>
+        </section>
+        <div class="stem_answer" typename="名词解释">
+          <h3 class="stem">【名词解释】光伏效应</h3>
+          <div class="subEditor"><p>不应采集</p></div>
+        </div>
+        <section class="questionLi">
+          <h3 class="mark_name">选择两种可再生能源。</h3>
+          <ul class="answerList multiChoice"><li>A、风能</li><li>B、水能</li></ul>
+        </section>
+        <div class="TiMu"><div class="qtContent font-cxsecret">&#xE101;&#xE102;</div></div>` : cxFixture
   }));
   await mooc.goto(cx + "/work/mock?workId=170&token=secret");
   await mooc.evaluate(() => {
@@ -297,16 +400,34 @@ try {
   });
   await page.getByRole("link", { name: "智能识题", exact: true }).click();
   await page.locator(".scan-toolbar").getByText("学习通练习应选哪项？", { exact: true }).waitFor();
-  await page.getByText("1 / 3", { exact: true }).waitFor();
-  await page.getByText(/已跳过 1 道使用专用字体/).waitFor();
+  await page.getByText("1 / 7", { exact: true }).waitFor();
+  await page.getByText(/已跳过 2 道使用专用字体/).waitFor();
   await page.getByText("B. 概率相乘", { exact: true }).waitFor();
   await page.getByRole("button", { name: "下一题", exact: true }).click();
   await page.locator(".scan-toolbar").getByText("选择所有可能事件。", { exact: true }).waitFor();
   await page.locator("#scan-answer").getByText("官方公布", { exact: true }).waitFor();
   await page.locator("#scan-answer").getByText("AB", { exact: true }).waitFor();
   await page.getByRole("button", { name: "下一题", exact: true }).click();
-  await page.locator(".scan-toolbar").getByText("章节练习题。", { exact: true }).waitFor();
+  await page.locator(".scan-toolbar").getByText("以下哪些说法符合题意？", { exact: true }).waitFor();
+  await page.locator(".scan-toolbar .pill").filter({ hasText: "多选题" }).waitFor();
+  await page.locator(".scan-toolbar .option").getByText("选项甲", { exact: true }).waitFor();
+  await page.locator(".scan-toolbar .option").getByText("选项乙", { exact: true }).waitFor();
+  assert.equal(await page.locator(".scan-toolbar .option").count(), 2);
+  assert.equal(await page.getByText("不应采集").count(), 0);
+  assert.equal(await page.locator("#scan-answer").getByText("官方公布", { exact: true }).count(), 0);
+  await page.getByRole("button", { name: "下一题", exact: true }).click();
+  await page.locator(".scan-toolbar").getByText("两条直线相交于一点。", { exact: true }).waitFor();
   await page.locator(".scan-toolbar .pill").filter({ hasText: "判断题" }).waitFor();
+  await page.getByRole("button", { name: "下一题", exact: true }).click();
+  await page.locator(".scan-toolbar").getByText("速度的国际单位是____。", { exact: true }).waitFor();
+  await page.locator(".scan-toolbar .pill").filter({ hasText: /^填空题$/ }).waitFor();
+  await page.getByRole("button", { name: "下一题", exact: true }).click();
+  await page.locator(".scan-toolbar").getByText("光伏效应", { exact: true }).waitFor();
+  await page.locator(".scan-toolbar .pill").filter({ hasText: /^简答题$/ }).waitFor();
+  await page.getByRole("button", { name: "下一题", exact: true }).click();
+  await page.locator(".scan-toolbar").getByText("选择两种可再生能源。", { exact: true }).waitFor();
+  await page.locator(".scan-toolbar .pill").filter({ hasText: /^多选题$/ }).waitFor();
+  await page.locator(".scan-toolbar .option").getByText("水能", { exact: true }).waitFor();
   assert.equal(await mooc.evaluate(() => window.cxActions), 0);
   assert.ok(answers >= 3);
   assert.deepEqual(errors, []);
